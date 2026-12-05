@@ -15,6 +15,10 @@ function yeniKod() {
   do { k = String(Math.floor(1000 + Math.random() * 9000)); } while (odalar[k]);
   return k;
 }
+// ad icinde : ; | # olmasin (listeler bu karakterlerle ayriliyor)
+function temizAd(s) {
+  return String(s || "").replace(/[:;|#]/g, "").trim().slice(0, 14);
+}
 
 wss.on("connection", (ws) => {
   ws.on("message", (data) => {
@@ -32,15 +36,17 @@ wss.on("connection", (ws) => {
 
     // ---- OGRENCI: odaya katil ----
     else if (m.tip === "katil") {
+      const ad = temizAd(m.ad);
       const oda = odalar[m.oda];
       if (!oda) return yolla(ws, { tip: "hata", veri: "Oda bulunamadı" });
+      if (!ad) return yolla(ws, { tip: "hata", veri: "Adını yaz" });
       if (oda.basladi) return yolla(ws, { tip: "hata", veri: "Yarışma başladı" });
-      if (oda.oyuncular[m.ad]) return yolla(ws, { tip: "hata", veri: "Bu ad alınmış" });
+      if (oda.oyuncular[ad]) return yolla(ws, { tip: "hata", veri: "Bu ad alınmış" });
       if (Object.keys(oda.oyuncular).length >= oda.sayi)
         return yolla(ws, { tip: "hata", veri: "Oda dolu" });
-      oda.oyuncular[m.ad] = ws; ws.oda = m.oda; ws.ad = m.ad; ws.rol = "oyuncu";
+      oda.oyuncular[ad] = ws; ws.oda = m.oda; ws.ad = ad; ws.rol = "oyuncu";
       yolla(ws, { tip: "katildi", oda: m.oda, devre: oda.devre, sure: oda.sure, sayi: oda.sayi });
-      yolla(oda.hoca, { tip: "oyuncu", ad: m.ad, sayi: Object.keys(oda.oyuncular).length });
+      yolla(oda.hoca, { tip: "oyuncu", ad: ad, sayi: Object.keys(oda.oyuncular).length });
     }
 
     // ---- HOCA: yarisma basla ----
@@ -51,10 +57,16 @@ wss.on("connection", (ws) => {
       herkese(oda, { tip: "basla", devre: oda.devre, sure: oda.sure });
     }
 
-    // ---- OGRENCI: pano durumu (hocaya gider, canli izleme icin) ----
+    // ---- OGRENCI: pano durumu -> hocaya ve onu izleyen (bitirmis) ogrencilere ----
     else if (m.tip === "durum" && ws.rol === "oyuncu") {
       const oda = odalar[ws.oda];
-      if (oda) yolla(oda.hoca, { tip: "durum", ad: ws.ad, sayi: m.sayi, veri: m.veri });
+      if (!oda) return;
+      ws.son = { sayi: m.sayi, veri: m.veri };
+      yolla(oda.hoca, { tip: "durum", ad: ws.ad, sayi: m.sayi, veri: m.veri });
+      Object.values(oda.oyuncular).forEach((o) => {
+        if (o !== ws && o.izle === ws.ad)
+          yolla(o, { tip: "izle_durum", ad: ws.ad, sayi: m.sayi, veri: m.veri });
+      });
     }
 
     // ---- OGRENCI: "devrem bitti" (hoca onaylayacak) ----
@@ -62,6 +74,13 @@ wss.on("connection", (ws) => {
       const oda = odalar[ws.oda];
       if (!oda || ws.bitti) return;
       yolla(oda.hoca, { tip: "bitirdim", ad: ws.ad });
+    }
+
+    // ---- HOCA: "calismayi goster" iste ----
+    else if (m.tip === "goster" && ws.rol === "hoca") {
+      const oda = odalar[ws.oda];
+      if (!oda) return;
+      yolla(oda.oyuncular[m.ad], { tip: "goster", ad: m.ad });
     }
 
     // ---- HOCA: onayla -> siralamaya girer ----
@@ -72,6 +91,7 @@ wss.on("connection", (ws) => {
       if (!o || o.bitti) return;
       o.bitti = true;
       oda.sira++;
+      o.sira = oda.sira;
       herkese(oda, { tip: "bitti", ad: m.ad, sira: oda.sira });
     }
 
@@ -80,6 +100,28 @@ wss.on("connection", (ws) => {
       const oda = odalar[ws.oda];
       if (!oda) return;
       yolla(oda.oyuncular[m.ad], { tip: "red", ad: m.ad });
+    }
+
+    // ---- BITIREN OGRENCI: baska ogrencinin panosunu izle (ad bos = izlemeyi birak) ----
+    else if (m.tip === "izle" && ws.rol === "oyuncu" && ws.bitti) {
+      const oda = odalar[ws.oda];
+      if (!oda) return;
+      ws.izle = m.ad ? m.ad : null;
+      if (ws.izle) {
+        const h = oda.oyuncular[ws.izle];
+        if (h && h.son)
+          yolla(ws, { tip: "izle_durum", ad: ws.izle, sayi: h.son.sayi, veri: h.son.veri });
+      }
+    }
+
+    // ---- BITIREN OGRENCI: oyuncu listesi (ad:yuzde:sira;...) ----
+    else if (m.tip === "liste" && ws.rol === "oyuncu" && ws.bitti) {
+      const oda = odalar[ws.oda];
+      if (!oda) return;
+      const veri = Object.values(oda.oyuncular)
+        .map((o) => o.ad + ":" + ((o.son && o.son.sayi) || 0) + ":" + (o.sira || 0))
+        .join(";");
+      yolla(ws, { tip: "liste", veri: veri });
     }
   });
 
