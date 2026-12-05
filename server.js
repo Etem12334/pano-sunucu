@@ -21,6 +21,7 @@ wss.on("connection", (ws) => {
     let m;
     try { m = JSON.parse(data.toString()); } catch (e) { return; }
 
+    // ---- HOCA: oda kur ----
     if (m.tip === "hoca_ol") {
       const kod = yeniKod();
       odalar[kod] = { hoca: ws, devre: m.devre, sure: m.sure, sayi: m.sayi,
@@ -29,6 +30,7 @@ wss.on("connection", (ws) => {
       yolla(ws, { tip: "oda", oda: kod, devre: m.devre, sure: m.sure, sayi: m.sayi });
     }
 
+    // ---- OGRENCI: odaya katil ----
     else if (m.tip === "katil") {
       const oda = odalar[m.oda];
       if (!oda) return yolla(ws, { tip: "hata", veri: "Oda bulunamadı" });
@@ -41,6 +43,7 @@ wss.on("connection", (ws) => {
       yolla(oda.hoca, { tip: "oyuncu", ad: m.ad, sayi: Object.keys(oda.oyuncular).length });
     }
 
+    // ---- HOCA: yarisma basla ----
     else if (m.tip === "basla" && ws.rol === "hoca") {
       const oda = odalar[ws.oda];
       if (!oda) return;
@@ -48,17 +51,35 @@ wss.on("connection", (ws) => {
       herkese(oda, { tip: "basla", devre: oda.devre, sure: oda.sure });
     }
 
+    // ---- OGRENCI: pano durumu (hocaya gider, canli izleme icin) ----
     else if (m.tip === "durum" && ws.rol === "oyuncu") {
       const oda = odalar[ws.oda];
-      if (oda) yolla(oda.hoca, { tip: "durum", ad: ws.ad, veri: m.veri });
+      if (oda) yolla(oda.hoca, { tip: "durum", ad: ws.ad, sayi: m.sayi, veri: m.veri });
     }
 
-    else if (m.tip === "bitti" && ws.rol === "oyuncu") {
+    // ---- OGRENCI: "devrem bitti" (hoca onaylayacak) ----
+    else if (m.tip === "bitirdim" && ws.rol === "oyuncu") {
       const oda = odalar[ws.oda];
       if (!oda || ws.bitti) return;
-      ws.bitti = true;
+      yolla(oda.hoca, { tip: "bitirdim", ad: ws.ad });
+    }
+
+    // ---- HOCA: onayla -> siralamaya girer ----
+    else if (m.tip === "onayla" && ws.rol === "hoca") {
+      const oda = odalar[ws.oda];
+      if (!oda) return;
+      const o = oda.oyuncular[m.ad];
+      if (!o || o.bitti) return;
+      o.bitti = true;
       oda.sira++;
-      herkese(oda, { tip: "bitti", ad: ws.ad, sira: oda.sira });
+      herkese(oda, { tip: "bitti", ad: m.ad, sira: oda.sira });
+    }
+
+    // ---- HOCA: reddet -> ogrenci devam eder ----
+    else if (m.tip === "reddet" && ws.rol === "hoca") {
+      const oda = odalar[ws.oda];
+      if (!oda) return;
+      yolla(oda.oyuncular[m.ad], { tip: "red", ad: m.ad });
     }
   });
 
